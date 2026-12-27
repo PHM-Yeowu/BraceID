@@ -1,4 +1,4 @@
-"""Space frames of the pretraining population, the deviations of the actual structure from its design model, and the
+"""Space frames of the pretraining population, the deviations of the actual structure from its nominal model, and the
 damage scenarios.
 
 A frame is a dict: nodes (n, 3) with z up, members (dicts with the end nodes i and j, type column / beam / brace, E, G,
@@ -7,7 +7,7 @@ scale), supports, joint masses (nodal_mass in x, y and z; nodal_mass_h horizonta
 lumped at a few joints) and story_of_node."""
 import numpy as np
 
-# output bins: damage d (removal = 0.02) and calibration c, one joint token per member
+# output bins: stiffness ratio d (removal = 0.02) and stiffness correction factor c, one joint token per member
 D_BINS = np.r_[0.02, np.arange(0.10, 1.0001, 0.05)]
 C_BINS = np.arange(0.60, 1.6001, 0.05)
 N_D, N_C = len(D_BINS), len(C_BINS)
@@ -115,9 +115,9 @@ def lab_frame(rng):
         xy = nodes[fl][:, :2]
         perim = (np.abs(xy[:, 0] - xs[0]) < 1e-9) | (np.abs(xy[:, 0] - xs[-1]) < 1e-9) | \
                 (np.abs(xy[:, 1] - ys[0]) < 1e-9) | (np.abs(xy[:, 1] - ys[-1]) < 1e-9)
-        share = np.where(perim, w_perim / perim.sum(), (1 - w_perim) / max((~perim).sum(), 1)) if (~perim).any() \
+        parts = np.where(perim, w_perim / perim.sum(), (1 - w_perim) / max((~perim).sum(), 1)) if (~perim).any() \
             else np.full(len(fl), 1.0 / len(fl))
-        for n, w in zip(fl, share):
+        for n, w in zip(fl, parts):
             horiz[str(int(n))] = mf * w
             vert[str(int(n))] = mf / len(fl)
     E_ref = max(m["E"] * m["A"] for m in members)
@@ -239,9 +239,9 @@ def assign_faces(frame):
     return frame
 
 
-def actual(rng, frame, adapt=False):
-    """The actual structure: calibration factors c (story, member type and member scatter), story masses, floor
-    stiffness and modal damping, and with adapt the model-form families of the adaptation data (widen)."""
+def actual(rng, frame, finetune=False):
+    """The actual structure: stiffness correction factors c (story, member type and member scatter), story masses, floor
+    stiffness and modal damping, and with finetune the further modeling errors of the fine-tuning (widen)."""
     stories = max(frame["story_of_node"].values())
     s_story = rng.uniform(0.8, 1.3, stories + 1)
     s_type = {t: rng.uniform(0.8, 1.3) for t in ("column", "beam", "brace")}
@@ -257,16 +257,16 @@ def actual(rng, frame, adapt=False):
     # bolted steel lattice towers are lightly damped
     lo, hi = (0.002, 0.02) if frame.get("family") == "tower2" else (0.005, 0.05)
     zeta0 = 10 ** rng.uniform(np.log10(lo), np.log10(hi))
-    if adapt:
+    if finetune:
         c, true = widen(rng, frame, c, true)
     return c, true, zeta0
 
 
 def widen(rng, frame, c, true):
-    """Model-form families of the adaptation data, drawn in this order: brace factors, semi-rigid beam ends,
-    flexible supports, eccentric floor masses, floor inertia, and the share of the braces in the lateral stiffness
-    (frame members, all braces, the braces of each face)."""
-    # bolt slip and initial sag: a stiffness factor per brace, part of the calibration label
+    """Modeling errors of the fine-tuning samples, drawn in this order: brace factors, semi-rigid beam ends, flexible
+    supports, eccentric floor masses, floor inertia, and the contribution of the braces to the lateral stiffness (frame
+    members, all braces, the braces of each face)."""
+    # bolt slip and initial sag: a stiffness factor per brace, part of the correction factor c
     c = c * np.array([rng.uniform(0.5, 1.2) if m["type"] == "brace" else 1.0 for m in frame["members"]])
     c = np.clip(c, C_BINS[0], C_BINS[-1])
     # semi-rigid connections: fixity of the bending rotations at both ends of every beam
@@ -301,8 +301,8 @@ def widen(rng, frame, c, true):
     return np.clip(c, C_BINS[0], C_BINS[-1]), true
 
 
-def eccentric(rng, frame, masses, share=0.05):
-    # horizontal masses of every level reweighted linearly in plan so that their centre moves by up to share of the
+def eccentric(rng, frame, masses, limit=0.05):
+    # horizontal masses of every level reweighted linearly in plan so that their centre moves by up to limit times the
     # plan size in x and y, total kept
     out = dict(masses)
     xy = np.asarray(frame["nodes"])[:, :2]
@@ -318,7 +318,7 @@ def eccentric(rng, frame, masses, share=0.05):
         for a in (0, 1):
             var = float(m @ (p[:, a] - c[a]) ** 2)
             if var > 0:
-                w += rng.uniform(-share, share) * size[a] * m.sum() / var * (p[:, a] - c[a])
+                w += rng.uniform(-limit, limit) * size[a] * m.sum() / var * (p[:, a] - c[a])
         w = np.clip(w, 0.2, None)
         w *= m.sum() / float(m @ w)
         for n, x in zip(lev, w):
@@ -356,8 +356,8 @@ def floor_inertia(rng, frame, true):
 
 
 def damage(rng, frame, loss=0.0):
-    """Damage factors d (1 intact, 0.02 removed); columns and beams keep at least 0.2. With probability loss one to
-    three braces are removed anywhere, otherwise a scenario is drawn from six kinds."""
+    """Stiffness ratios d (1 undamaged, 0.02 removed); columns and beams keep at least 0.2. With probability loss one to
+    three braces are removed anywhere, otherwise a damage scenario is drawn from six kinds."""
     ne = len(frame["members"])
     d = np.ones(ne)
     braces = [e for e, m in enumerate(frame["members"]) if m["type"] == "brace"]

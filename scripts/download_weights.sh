@@ -1,6 +1,6 @@
 #!/bin/bash
 # The trained weights of the paper (release v1.0 of this repository, 144 MB each) into results/<name>/weights.pt:
-# parent-e2 is the pretrained generator, the others are adapted from it. Checked against weights.sha256.
+# parent-e2 is the pretrained model, the others are fine-tuned from it. Checked against weights.sha256.
 # usage: scripts/download_weights.sh [NAME ...]
 set -e
 cd "$(dirname "$0")/.."

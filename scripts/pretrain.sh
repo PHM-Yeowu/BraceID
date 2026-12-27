@@ -1,6 +1,6 @@
 #!/bin/bash
-# The parent generator: two passes over the population (python -m braceid.train), the second from the best weights of
-# the first, about 26 h each on one RTX 3090. A stopped pass resumes from its last check; finished passes are skipped.
+# The pretrained model: two epochs over the population (python -m braceid.train), the second from the best weights of
+# the first, about 26 h each on one RTX 3090. A stopped epoch resumes from its last check; finished epochs are skipped.
 set -e
 cd "$(dirname "$0")/.."
 export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}" PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True

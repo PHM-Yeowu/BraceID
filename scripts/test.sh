@@ -1,8 +1,8 @@
 #!/bin/bash
-# Candidates of the six adapted generators for the measured records (python -m braceid.sample) with the draws of the
-# paper: 64 candidates for every test, drawn with the seeds 0-4 for the frame and with the seed 0 for the tower, in
-# batches of 64 and 128 sequences. One BLAS thread, as in the paper: the last digits of the tokens depend on the number
-# of threads. Then the scores (python -m braceid.evaluate).
+# Samples of the six fine-tuned models for the measured records (python -m braceid.sample) with the settings of the
+# paper: 64 samples of every test for each of the seeds 0-4 on the frame and for the seed 0 on the tower, in batches of
+# 64 and 128 sequences. One BLAS thread, as in the paper: the last digits of the tokens depend on the number of threads.
+# Then the results (python -m braceid.evaluate).
 set -e
 cd "$(dirname "$0")/.."
 export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}" OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1

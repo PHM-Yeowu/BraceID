@@ -1,7 +1,7 @@
 #!/bin/bash
-# The population of the pretraining: the first 1,000 validation problems and the 3,000,000 training problems in shards
-# of 1,000 (python -m braceid.simulate population), on CPU processes with one thread each. A problem takes about half
-# a second of one core; existing shards are skipped, and FIRST lets a second machine start at a later shard.
+# The population of the pretraining: 1,000 validation samples and the 3,000,000 training samples in shards of 1,000
+# (python -m braceid.simulate population), on CPU processes with one thread each. A sample takes about half a second
+# of one core; existing shards are skipped, and FIRST lets a second machine start at a later shard.
 # usage: scripts/gen_population.sh [PROCS] [FIRST]
 set -e
 cd "$(dirname "$0")/.."

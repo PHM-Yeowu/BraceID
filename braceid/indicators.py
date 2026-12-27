@@ -1,36 +1,36 @@
-"""Signatures of the members from the healthy modes as they were measured: how far is the measured change from the one
-that the removal of a single member would cause in these modes?
+"""Damage indicators of the members from the healthy modes as they were measured: the misfit between the measured
+changes in the modes and the changes that the removal of a single member would cause in these modes.
 
-  1. every healthy mode of the record is written in the design modes: least squares over the sensors with a prior on
+  1. every healthy mode of the record is expanded in the nominal modes: least squares over the sensors with a prior on
      each coefficient, the mixing that a stiffness deviation of relative size EPS can cause,
      EPS sqrt(l_h l_j) / |l_h - l_j|
   2. the modes without the member follow from a small eigenproblem in these modes: the measured eigenvalues on the
-     diagonal less the stiffness of the member, with the design modes above ABOVE times the band edge as a static
-     residual
-  3. the changes of the frequencies and of the shapes are compared with the measured ones, the frequencies up to a
-     common shift (temperature)
+     diagonal less the stiffness of the member, with the nominal modes above ABOVE times the band edge as a residual
+     flexibility
+  3. the misfits compare the changes in the frequencies and in the mode shapes with the measured ones, the frequencies
+     up to a common shift (environmental variability)
 
-One eigensolution of the design model is needed, and nothing is fitted to a record."""
+One eigensolution of the nominal model is needed, and nothing is fitted to a record."""
 import numpy as np
 
 from braceid import fem, modal_id
 
-N_SIG = 4                                                # columns per member
-EPS, SENSOR = 0.05, 0.05                                 # mixing; error of a shape at a sensor, share of a design shape
+N_IND = 4                                                # damage indicators per member
+EPS, SENSOR = 0.05, 0.05                                 # mixing; sensor error as a fraction of a nominal shape
 LOSS, ABOVE = 0.98, 3.0                                  # stiffness lost by a removal; highest dynamic mode, band edges
-RESIDUAL, LEAST = 0.3, 3                                 # largest part of a shape outside the design modes; modes kept
-FLOOR_F, FLOOR_S, SHARE = 0.003, 0.02, 0.1               # tolerance of a change: a floor and a share of its size
-SHIFT, CAP, WEIGHT = 0.02, 25.0, 2.0                     # common shift of ln f; largest term; weight of the shapes
+RESIDUAL, LEAST = 0.3, 3                                 # largest part of a shape outside the nominal modes; modes kept
+FLOOR_F, FLOOR_S, FRACTION = 0.003, 0.02, 0.1            # std of a residual: a constant and a fraction of the change
+SHIFT, CAP, WEIGHT = 0.02, 25.0, 2.0                     # std of the common ln f shift; largest term; shape weight
 
 
 def unit(a):
     return a / np.linalg.norm(a, axis=0)
 
 
-class Design:
-    """Eigensolution of the design model. lam, S: eigenvalues and shapes at the sensors of the low modes. For member e
-    with the stiffness B B^T, Z[e] = Phi^T B in the low modes and kap[e] = LOSS (I - LOSS R)^-1, where R is the static
-    residual of the high modes in B."""
+class NominalModel:
+    """Eigensolution of the nominal model. lam, S: eigenvalues and shapes at the sensors of the low modes. For member e
+    with the stiffness B B^T, Z[e] = Phi^T B in the low modes and kap[e] = LOSS (I - LOSS R)^-1, where R is the residual
+    flexibility of the high modes in B."""
 
     def __init__(self, fr, dofs):
         K, M = fem.assemble(fr)
@@ -39,7 +39,7 @@ class Design:
         lam = np.maximum(lam, 1e-9)
         full = np.zeros((K.shape[0], len(lam)))
         full[free] = phi
-        n = self.n = int(np.searchsorted(np.sqrt(lam) / (2 * np.pi), ABOVE * modal_id.design_band(fr)[1]))
+        n = self.n = int(np.searchsorted(np.sqrt(lam) / (2 * np.pi), ABOVE * modal_id.nominal_band(fr)[1]))
         self.lam, self.S = lam[:n], full[dofs][:, :n]
         ne = len(fr["members"])
         self.Z, self.kap = np.zeros((ne, n, 6)), np.zeros((ne, 6, 6))
@@ -52,19 +52,19 @@ class Design:
             self.kap[e, :r, :r] = LOSS * np.linalg.inv(np.eye(r) - LOSS * (v[n:] / lam[n:, None]).T @ v[n:])
 
 
-_DESIGN = {}
+_NOMINAL = {}
 
 
-def design(fr, dofs):
+def nominal(fr, dofs):
     # one eigensolution per structure and process
-    if fr["name"] not in _DESIGN:
-        _DESIGN[fr["name"]] = Design(fr, dofs)
-    return _DESIGN[fr["name"]]
+    if fr["name"] not in _NOMINAL:
+        _NOMINAL[fr["name"]] = NominalModel(fr, dofs)
+    return _NOMINAL[fr["name"]]
 
 
 def expansion(D, f, P):
-    """Orthonormal coefficients of the measured shapes P in the design modes, completed to a basis (n, n) with the
-    measured modes first; the eigenvalues that belong to it; the scale of the design stiffness to the record."""
+    """Orthonormal coefficients of the measured shapes P in the nominal modes, completed to a basis (n, n) with the
+    measured modes first; the eigenvalues that belong to it; the scale of the nominal stiffness to the record."""
     lh = (2 * np.pi * f) ** 2
     q = modal_id.mac(P, D.S) - 2 * np.abs(np.log(f[:, None] / (np.sqrt(D.lam) / (2 * np.pi))[None]))
     g = float(np.median(lh / D.lam[q.argmax(1)]))
@@ -77,14 +77,14 @@ def expansion(D, f, P):
         Q.append(c / np.linalg.norm(c))
     u, _, vt = np.linalg.svd(np.array(Q).T, full_matrices=False)
     Q = u @ vt                                           # the closest orthonormal set
-    C = np.linalg.svd(Q.T)[2][len(f):].T                 # the rest of the space, the design modes diagonalized in it
+    C = np.linalg.svd(Q.T)[2][len(f):].T                 # the rest of the space, the nominal modes diagonalized in it
     w, y = np.linalg.eigh(C.T @ (lam[:, None] * C))
     return np.concatenate([Q, C @ y], 1), np.r_[lh, w], g
 
 
 def reference(D, m):
     """The healthy modes that serve as the reference, with their expansion: of several with one shape the strongest, and
-    only modes that the design modes can represent. While the part of a shape outside its expansion exceeds RESIDUAL,
+    only modes that the nominal modes can represent. While the part of a shape outside its expansion exceeds RESIDUAL,
     the worst mode is dropped and the others are expanded again."""
     f, P, s = m["f"], unit(m["phi"]), m["s1"]
     same = (modal_id.mac(P, P) > 0.9) & (np.abs(np.log(f[:, None] / f[None])) < 0.2)
@@ -101,10 +101,11 @@ def reference(D, m):
 
 
 def columns(s):
-    """(members, N_SIG) columns for the member tokens: ln(1 + distance) of the frequencies, of the shapes and of both,
-    each above its smallest value of all members, and the smallest value of both. Zeros without a pair of modes."""
-    D, now, ref = design(s["frame"], s["high"]["sensor_dofs"]), s["high"], s["high_h"]
-    zeros, each = np.zeros((len(D.Z), N_SIG)), np.arange(len(D.Z))
+    """(members, N_IND) damage indicators for the member tokens: ln(1 + misfit) in the frequencies, in the mode shapes
+    and in both, each minus its smallest value over all members, and the smallest value of the third. Zeros without a
+    pair of modes."""
+    D, now, ref = nominal(s["frame"], s["high"]["sensor_dofs"]), s["high"], s["high_h"]
+    zeros, each = np.zeros((len(D.Z), N_IND)), np.arange(len(D.Z))
     if not len(now["f"]) or not len(ref["f"]):
         return zeros
     fh, Ph, T, lam, g = reference(D, ref)
@@ -126,9 +127,9 @@ def columns(s):
         aligned = lambda a: a * np.where(h @ a >= 0, 1, -1)
         dp = aligned(unit(S @ Y[each, :, k].T)) - h[:, None]
         r.append(np.log(fc[i] / fh[j]) - df)
-        wt.append(1 / (FLOOR_F + SHARE * np.abs(df)) ** 2)
+        wt.append(1 / (FLOOR_F + FRACTION * np.abs(df)) ** 2)
         off = ((aligned(Pc[:, i]) - h)[:, None] - dp) ** 2
-        shape = shape + np.minimum(off.sum(0) / (FLOOR_S + SHARE * np.linalg.norm(dp, axis=0)) ** 2, CAP)
+        shape = shape + np.minimum(off.sum(0) / (FLOOR_S + FRACTION * np.linalg.norm(dp, axis=0)) ** 2, CAP)
     r, wt = np.array(r), np.array(wt)
     shift = (wt * r).sum(0) / (wt.sum(0) + 1 / SHIFT ** 2)
     freq = np.minimum(wt * (r - shift) ** 2, CAP).sum(0) + (shift / SHIFT) ** 2

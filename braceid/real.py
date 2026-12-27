@@ -1,4 +1,4 @@
-"""The two monitored structures: design models, sensors, removed braces, and the tests made of their records.
+"""The two monitored structures: nominal models, sensors, removed braces, and the tests made of their records.
 
   IASC-ASCE Phase II frame (UBC 2002 tests): the space frame of the benchmark model (cal_model.m of DesignSafe
       PRJ-6393) with the floor masses of the tests, twelve accelerometers, configuration 1 (healthy) and 2-7 under
@@ -8,8 +8,8 @@
 
   python -m braceid.real [--sets ubc lumo-one ...] [--procs 6]
 
-A test holds the design model, the removed braces and the identified modes of a current and of a healthy state, in the
-two lists of modal_id.kept (meas and meas_h: low, high and high_h). Several records of a state enter as their mean
+A test holds the nominal model, the removed braces and the identified modes of a current and of a healthy state, in the
+two sets of modal_id.kept (meas and meas_h: low, high and high_h). Several records of a state enter as their mean
 cross-spectrum. The sets of tests are written to DERIVED/tests/<set>.pkl:
 
   ubc           configurations 2-7 against configuration 1 under the three excitations
@@ -18,7 +18,7 @@ cross-spectrum. The sets of tests are written to DERIVED/tests/<set>.pkl:
   lumo-three    three such records, against six healthy records
   lumo-six      six such records, against six healthy records
   lumo-healthy  one healthy record against six earlier healthy records
-  lumo-cases    the example records of the six damage cases (one brace or the three braces of a level removed): each of
+  lumo-cases    the exemplary datasets of the six damage cases (one or three braces of a level removed): each of
                 the five damaged records and all five together, against the five healthy records
 
 The healthy records of a test are those nearest in temperature to its current records (lumo_tests)."""
@@ -188,7 +188,7 @@ def state_peaks(records, nperseg, band, ambient):
         G = G + g / len(records)
     pk = modal_id.peaks(f, G, *band, close=True)
     if ambient:
-        # the fast form of the kurtosis finds the candidates, and the filtered records decide
+        # the fast form of the kurtosis preselects the peaks, and the filtered records decide
         test = lambda modes, fast: np.median(
             [modal_id.peak_kurtosis(y, fs, f[1] - f[0], modes, fast) for y, fs in records], 0)
         near = [m for m, k in zip(pk, test(pk, True)) if k < 2.5]
@@ -199,7 +199,7 @@ def state_peaks(records, nperseg, band, ambient):
 
 def ubc_tests():
     fr = ubc_frame()
-    sens, band = ubc_sensors(fr), modal_id.design_band(fr)
+    sens, band = ubc_sensors(fr), modal_id.nominal_band(fr)
     out = []
     for kind in UBC_FILES:
         modes = {}
@@ -449,7 +449,7 @@ def lumo_removed(case):
 
 
 def lumo_record(path):
-    # accelerations (18, n) [m/s^2] and sampling rate; the example records are MATLAB 5 files, the others MATLAB 7.3
+    # accelerations (18, n) [m/s^2] and sampling rate; the exemplary datasets are MATLAB 5 files, the others MATLAB 7.3
     if h5py.is_hdf5(path):
         with h5py.File(path) as f:
             D = f["Dat"]
@@ -464,7 +464,7 @@ def lumo_record(path):
 
 def identify_lumo(paths):
     # the records of one state decimated to above four times the band edge
-    band, records = modal_id.design_band(lumo_frame()[0]), []
+    band, records = modal_id.nominal_band(lumo_frame()[0]), []
     for p in paths:
         y, fs = lumo_record(p)
         q = int(fs // (4 * band[1]))
@@ -477,7 +477,7 @@ def identify_lumo(paths):
 def lumo_tests(name):
     """The tests of a set as (case, current records, healthy records). lumo_records.json holds the records of the three
     cases with one brace removed and their median temperatures. The current records are taken in time order without
-    overlap, and each brings its share of the healthy records of the case, the nearest in temperature that the test
+    overlap, and each brings the same number of healthy records of the case, the nearest in temperature that the test
     does not have yet. For lumo-healthy, the last healthy records of a case are the current ones."""
     if name == "lumo-cases":
         files = lambda c, state: sorted(glob.glob(f"{config.DATA}/lumo/{c}/*{state}*/*.mat"))
@@ -503,7 +503,7 @@ def lumo_tests(name):
     return out
 
 
-def lumo_problems(name, procs):
+def lumo_set(name, procs):
     fr, sens = lumo_frame()
     tests = lumo_tests(name)
     states = list(dict.fromkeys(tuple(paths) for t in tests for paths in t[1:]))
@@ -532,7 +532,7 @@ if __name__ == "__main__":
             T = ubc_tests()
             T = mirrored(T) if name == "ubc-mirror" else T
         else:
-            T = lumo_problems(name, args.procs)
+            T = lumo_set(name, args.procs)
         with open(f"{config.DERIVED}/tests/{name}.pkl", "wb") as f:
             pickle.dump(T, f, protocol=5)
         n = [np.mean([len(t[k]["f"]) for t in T]) for k in ("meas", "meas_h", "high", "high_h")]

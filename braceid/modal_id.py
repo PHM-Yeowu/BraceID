@@ -3,12 +3,12 @@
 Simulated records: the cross-spectral density (CSD) of the sensors follows from the modes, the modal damping and the
 input spectra, and its Welch estimate is drawn from the complex Wishart distribution of an average over n_d segments
 with sensor noise. Measured records: the Welch CSD. Both go through the same frequency domain decomposition (FDD):
-peaks of the first singular value within a band set by the lateral modes of the design model, shapes from the
+peaks of the first singular value within a band set by the lateral modes of the nominal model, shapes from the
 singular vectors.
 
-Two lists of modes are kept for a monitored structure, with one peak per mode shape in each (kept):
-  low   the ten lowest peaks above one thousandth of the largest one, for the tokens of the generator
-  high  the twelve peaks that stand highest above their surroundings, for the signatures of the members
+Two sets of modes are kept for a monitored structure, with one peak per mode shape in each (kept):
+  low   first set, the ten lowest peaks above one thousandth of the largest one, for the mode and mode shape tokens
+  high  second set, the twelve peaks that stand highest above their surroundings, for the damage indicators
 The pretraining population keeps the ten lowest peaks and merges only those within 2 % in frequency (fdd)."""
 import numpy as np
 import scipy.signal as sg
@@ -104,7 +104,7 @@ def real_shape(u):
 def peaks(f, G, fmin, fmax, prominence=0.8, min_sep=2.5, exclude=(), close=False):
     """All peaks of the first singular value s1 in [fmin, fmax] with s1 / s2 >= min_sep. With close, a peak where s1
     and s2 are alike but both dominate s3 holds two closely spaced modes, and both vectors are kept. Peaks within two
-    bins of a frequency in exclude (harmonic disturbances) are dropped. Returns a list of dict(f, phi, s1, sep, mpc,
+    bins of a frequency in exclude (harmonic components) are dropped. Returns a list of dict(f, phi, s1, sep, mpc,
     level, height); level: ln s1 below the largest value in the band, height: ln s1 above its median within 25 % of
     the frequency."""
     ev, vec = np.linalg.eigh(G)  # Hermitian: singular values = eigenvalues
@@ -228,7 +228,7 @@ def match(fa, pa, fb, pb, wf, mac_min):
 
 
 def lateral_modes(frame, m):
-    # lowest m modes of the design model with an effective mass share of at least 5e-3 in x or in y
+    # lowest m modes of the nominal model with a fraction of the effective mass of at least 5e-3 in x or in y
     K, M = fem.assemble(frame)
     free = fem.free_dofs(frame, K)
     lam, phi = fem.modes(K, M, free, min(len(free), 6 * m + 20))
@@ -238,7 +238,7 @@ def lateral_modes(frame, m):
     return np.sqrt(lam[keep]) / (2 * np.pi)
 
 
-def design_band(frame):
-    # identification band from the design model: 0.3 times the first to 1.3 times the tenth lateral frequency
+def nominal_band(frame):
+    # identification band from the nominal model: 0.3 times the first to 1.3 times the tenth lateral frequency
     f = lateral_modes(frame, 10)
     return 0.3 * f[0], 1.3 * f[-1]

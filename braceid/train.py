@@ -1,9 +1,9 @@
 """python -m braceid.train --name parent-e1 [--n 3000000]
 
-One pass of the generator over the population (config.PRETRAIN): teacher forcing on the (d, c) token of every member
-with a share eps of the previous tokens moved to a neighboring bin, batches of 32 in four micro-batches of similar
+One epoch of the pretraining on the population (config.PRETRAIN): teacher forcing on the (d, c) token of every member
+with a fraction eps of the previous tokens moved to a neighboring bin, batches of 32 in four micro-batches of similar
 length. The shards are read sixteen at a time, in an order and with a shuffle drawn from the seed, so a stopped run
-resumes from results/<name>/resume.pt. Six times per pass the NLL of the first 1,000 validation problems is computed,
+resumes from results/<name>/resume.pt. Six times per epoch the NLL of the first 1,000 validation samples is computed,
 and the weights of the lowest go to results/<name>/weights.pt."""
 import argparse
 import glob
@@ -29,21 +29,21 @@ def nll(logits, target, w=1.0):
     return -pd[n, i] + w * (pd[n, i] - lp[n, i, j])
 
 
-def val_nll(model, feats, batch=32, w=1.0, hide=0.0):
+def val_nll(model, feats, batch=32, w=1.0, p_mask=0.0):
     model.eval()
     out = []
     with torch.no_grad():
         for i in range(0, len(feats), batch):
             fb = feats[i:i + batch]
             with torch.autocast("cuda", dtype=torch.bfloat16):
-                logits = model.logits(fb, hide=hide)
+                logits = model.logits(fb, p_mask=p_mask)
             out += [float(nll(lg, torch.as_tensor(f["target"][f["order"]], device=lg.device), w).mean())
                     for f, lg in zip(fb, logits)]
     model.train()
     return float(np.mean(out))
 
 
-def step(model, opt, sched, fb, accum, eps, w=1.0, hide=0.0):
+def step(model, opt, sched, fb, accum, eps, w=1.0, p_mask=0.0):
     """One update on the batch fb, in `accum` micro-batches: the loss summed over all members of the batch and divided
     by their number (the same update in less memory)."""
     total = sum(len(f["order"]) for f in fb)
@@ -52,7 +52,7 @@ def step(model, opt, sched, fb, accum, eps, w=1.0, hide=0.0):
     m = math.ceil(len(fb) / accum)
     for k in range(0, len(fb), m):
         with torch.autocast("cuda", dtype=torch.bfloat16):
-            logits = model.logits(fb[k:k + m], eps, hide)
+            logits = model.logits(fb[k:k + m], eps, p_mask)
         tgt = torch.cat([torch.as_tensor(f["target"][f["order"]]) for f in fb[k:k + m]]).cuda()
         part = nll(torch.cat(logits), tgt, w).sum() / total
         part.backward()
@@ -68,7 +68,7 @@ def shards(split):
 
 
 def stream(ks, batch, seed, start=(0, 0), group=16):
-    """Batches of one pass over the training shards ks, read `group` at a time. The shard order and the shuffle inside
+    """Batches of one epoch over the training shards ks, read `group` at a time. The shard order and the shuffle inside
     each group are drawn from (seed, 0) and (seed, 0, group), and every batch comes with its position (group, batch)."""
     ks = np.random.default_rng([seed, 0]).permutation(ks)
     for g in range(start[0], math.ceil(len(ks) / group)):
@@ -123,7 +123,7 @@ def pretrain(name, n=None):
     model.train()
     for pos, fb in stream(ks, cfg["batch"], cfg["seed"], start):
         # micro-batches of similar length (less padding); the update is the same
-        fb = sorted(fb, key=lambda f: 2 * len(f["mem"]) + len(f["pairs"]))
+        fb = sorted(fb, key=lambda f: 2 * len(f["mem"]) + len(f["shapes"]))
         loss = step(model, opt, sched, fb, cfg["accum"], cfg["eps"])
         k += 1
         if k % 50 == 0:
@@ -131,7 +131,7 @@ def pretrain(name, n=None):
             print("{} step {}/{} loss {:.4f} ({:.0f}s)".format(name, k, steps, loss, time.time() - t0), flush=True)
         if k % every == 0 or k == steps:
             check(pos)
-    if k % every and k < steps:                             # shards can hold a few problems less than 1,000
+    if k % every and k < steps:                             # a shard can hold fewer than 1,000 samples
         check(None)
     with open(f"{out}/train.json", "w") as f:
         json.dump({"cfg": cfg, "shards": len(ks), "steps": k, "best": best, "log": log}, f, indent=0)
@@ -140,6 +140,6 @@ def pretrain(name, n=None):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--name", required=True, help="parent-e1 or parent-e2")
-    ap.add_argument("--n", type=int, default=None, help="the first n training problems only (a quick test)")
+    ap.add_argument("--n", type=int, default=None, help="the first n training samples only (a quick test)")
     args = ap.parse_args()
     pretrain(args.name, args.n)
